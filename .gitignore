@@ -3,3 +3,13 @@
 .venv/
 *.h5
 .ipynb_checkpoints/
+
+*.csv
+*.parquet
+*.zip
+*.pt
+*.pth
+.env
+.DS_Store
+__pycache__/
+*.joblib

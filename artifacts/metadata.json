@@ -1,0 +1,26 @@
+{
+  "selected_model": "tabpfn",
+  "threshold": 0.0005544438736978919,
+  "features": [
+    "step",
+    "type",
+    "amount",
+    "oldbalanceOrg",
+    "oldbalanceDest",
+    "hour_of_day",
+    "day_index",
+    "amount_to_origin_balance",
+    "origin_balance_is_zero",
+    "destination_balance_is_zero"
+  ],
+  "train_rows_full": 3817572,
+  "train_rows_used": 1000,
+  "validation_rows_used": 500,
+  "test_rows_used": 1000,
+  "train_step_max": 281.0,
+  "validation_step_min": 355.0,
+  "validation_step_max": 355.0,
+  "test_step_min": 718.0,
+  "test_step_max": 743.0,
+  "evaluation_note": "All models use the same chronological validation and test windows. Training sample is class-balanced; validation and test retain natural prevalence. PaySim is synthetic."
+}
