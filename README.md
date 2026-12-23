@@ -1,190 +1,119 @@
-# TabPFN RiskLab: Cost-Aware Fraud Intelligence
+# TabPFN RiskLab: from attention to fraud detection
 
-An end-to-end portfolio project that evaluates a pretrained tabular foundation model against conventional ML baselines for highly imbalanced transaction-fraud detection.
+Two things in one repository: **how a tabular foundation model works inside**, and **whether one helps on a fraud-detection problem**.
 
-**Core question:** Under a realistic chronological evaluation and a fixed fraud-review capacity, does TabPFN add value over Logistic Regression and tree-based models?
+| Track | What you get | Start here |
+| --- | --- | --- |
+| Understand | A step-by-step trace of the nanoTabPFN architecture, with inputs and outputs printed | [`TabPFN_model_from_inside.ipynb`](tabpfn/TabPFN_model_from_inside.ipynb) |
+| Apply | Pretrained TabPFN against Logistic Regression and HistGradientBoosting on PaySim, with a scoring API | [`src/`](src) |
 
-> **Data note:** PaySim is a synthetic mobile-money transaction simulator, not a production bank dataset. Results on it are a reproducible benchmark, not evidence of production fraud-detection performance.
+The two tracks use different models. The notebooks study the small, untrained [nanoTabPFN](https://github.com/automl/nanoTabPFN) architecture. The fraud benchmark uses the pretrained model from the `tabpfn` package.
 
-## What this project demonstrates
+## How the architecture works
 
-- Temporal train/test separation rather than a random split.
-- A feature-availability audit: only transaction-time/pre-transaction fields are used; post-transaction balances and the dataset's built-in fraud flag are excluded.
-- Imbalanced classification with PR-AUC, precision, recall, and recall at a fixed review budget.
-- A fair, bounded TabPFN experiment alongside Logistic Regression and HistGradientBoosting.
-- Threshold selection on validation data, not the final test set.
-- A FastAPI scoring endpoint and a simple model artifact.
-- Basic feature-distribution drift reporting.
+TabPFN is a transformer that reads a table. Labelled training rows are its context, and one forward pass predicts the test rows.
 
-## Architecture
-
-```text
-PaySim CSV
-   |
-   v
-Schema validation + feature availability audit
-   |
-   v
-Temporal split (oldest -> train, next -> validation, latest -> test)
-   |
-   +--> Logistic Regression
-   +--> HistGradientBoosting
-   +--> TabPFN (pretrained Transformer; inference-time conditioning)
-   |
-   v
-Validation-only threshold selection
-   |
-   v
-Chronological test evaluation + review-capacity analysis
-   |
-   +--> metrics/model_comparison.csv
-   +--> artifacts/model.joblib
-   +--> artifacts/metadata.json
-   |
-   v
-FastAPI /score endpoint + /health
+```mermaid
+flowchart TD
+    A[Features] --> B[Feature encoder]
+    C[Training labels] --> D[Target encoder]
+    B --> E[Table of cell embeddings]
+    D --> E
+    E --> F[Attention across columns]
+    F --> G[Attention across rows]
+    G --> H[MLP]
+    H -->|repeat per layer| F
+    H --> I[Decoder: test rows, label column]
+    I --> J[Class probabilities]
 ```
 
-## Dataset
+- Every table cell is a token. There is no text or vocabulary.
+- Features are normalised with training-row statistics only.
+- Test rows attend only to training rows, so they do not influence each other.
 
-Download **Synthetic Financial Datasets for Fraud Detection (PaySim)** from [Kaggle](https://www.kaggle.com/datasets/ealaxi/paysim1). Put the CSV here:
+## Fraud benchmark
 
-```text
-data/raw/PS_20174392719_1491204439457_log.csv
-```
+**Question:** with a chronological split, does TabPFN add value over standard baselines on highly imbalanced transactions?
 
-The dataset contains simulated mobile-money transactions. The original PaySim work describes a simulator based on real transaction logs; the public data are synthetic. Cite the original work when using the data:
+<!-- RESULTS:START -->
+Run the training command below, then `python scripts/update_results.py`.
+<!-- RESULTS:END -->
 
-Lopez-Rojas, E. A., Elmir, A., & Axelsson, S. (2016). *PaySim: A financial mobile money simulator for fraud detection*. European Modelling and Simulation Symposium.
+### Design choices
 
-Do not commit the dataset to GitHub.
+- **Chronological split:** the oldest rows train, later rows validate, the latest rows test.
+- **No leakage:** post-transaction balances, the built-in fraud flag and account IDs are excluded.
+- **Imbalance:** average precision is the main metric; accuracy is not used.
+- **Threshold:** chosen on validation data to maximise F1, never on test data.
+- **Same inputs:** all models get the same features and training sample.
+
+### Limitations
+
+- PaySim is synthetic, so results do not show real-world fraud performance.
+- The default run is small (1,000 training, 500 validation and 1,000 test rows), so scores can change a lot with the sample.
+- Validation and test use the last rows of their periods, not the whole periods.
+- The training sample is class-balanced, so probabilities are not calibrated to the real fraud rate.
+- Results come from a single time split.
 
 ## Quick start
 
-Python 3.10–3.12 is recommended.
+Python 3.10 to 3.12.
 
 ```bash
-git clone https://github.com/<your-username>/tabpfn-risklab.git
-cd tabpfn-risklab
-
-python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-
+git clone https://github.com/maheshwari2000/tabpfn-from-scratch.git
+cd tabpfn-from-scratch
+python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Place the downloaded CSV in `data/raw/`, then run:
+**Notebooks** (CPU, no data needed):
 
 ```bash
-python -m src.train \
-  --data data/raw/PS_20174392719_1491204439457_log.csv \
-  --output artifacts \
-  --max-train-rows 5000 \
-  --test-rows 100000
+pip install torch notebook
+jupyter notebook tabpfn/TabPFN_model_from_inside.ipynb
 ```
 
-The default training cap is intentionally conservative for local CPU/MPS experimentation. The training sample is class-balanced; validation and test retain their natural class distribution. Increase the cap only after checking memory, hardware, and the selected TabPFN checkpoint's current limits.
+**Benchmark:** download [PaySim](https://www.kaggle.com/datasets/ealaxi/paysim1) into `data/raw/`, then:
 
-TabPFN may require a first-run model download and license acceptance. Check the current [PriorLabs model and license documentation](https://docs.priorlabs.ai/) before using any checkpoint. The project code does not grant rights to model weights. For a public portfolio demo, clearly disclose the checkpoint used and its license; do not use a non-commercial checkpoint in a commercial service.
+```bash
+python -m src.train --data data/raw/PS_20174392719_1491204439457_log.csv
+python scripts/update_results.py
+```
 
-## Start the API
+TabPFN may require a model download and license acceptance on first use. See the [Prior Labs documentation](https://docs.priorlabs.ai/).
+
+## Scoring API
 
 After training:
 
 ```bash
-uvicorn src.api:app --reload
+uvicorn src.api:app --reload      # docs at http://127.0.0.1:8000/docs
 ```
-
-Open `http://127.0.0.1:8000/docs`.
-
-Example request:
 
 ```bash
-curl -X POST http://127.0.0.1:8000/score \
-  -H "Content-Type: application/json" \
-  -d '{
-    "step": 500,
-    "type": "TRANSFER",
-    "amount": 8500,
-    "oldbalanceOrg": 9000,
-    "oldbalanceDest": 1000
-  }'
+curl -X POST http://127.0.0.1:8000/score -H "Content-Type: application/json" \
+  -d '{"step":500,"type":"TRANSFER","amount":8500,"oldbalanceOrg":9000,"oldbalanceDest":1000}'
 ```
 
-The API returns a fraud probability and a decision using the threshold selected on validation data. It is a demonstration service, not a payment authorization system.
+This is a demonstration, not a payment authorisation system.
 
-## Outputs
-
-- `artifacts/model.joblib`: selected estimator and feature schema.
-- `artifacts/metadata.json`: selected model, threshold, feature list, split boundaries.
-- `metrics/model_comparison.csv`: model comparison on the chronological test period.
-- `metrics/test_predictions.csv`: probabilities and labels for audit.
-- `metrics/drift_report.csv`: train-vs-test feature PSI.
-
-## Methodology choices that matter
-
-### 1. Avoiding target leakage
-
-The following are deliberately excluded:
-- `newbalanceOrig` and `newbalanceDest`: post-transaction balances.
-- `isFlaggedFraud`: an existing rule/flag that can leak operational detection information.
-- `nameOrig` and `nameDest`: raw identifiers, which are not generalizable predictors by themselves.
-
-The model uses transaction type, amount, time step, and pre-transaction balances. These are treated as available at scoring time for this project; a real deployment must verify the exact event-time data contract.
-
-### 2. Temporal validation
-
-Rows are ordered by `step`. The oldest portion is used for training, the middle portion for validation, and the latest portion for testing. This better approximates predicting future transactions than a random split.
-
-### 3. Imbalance and operating point
-
-Accuracy is not the primary metric because fraud is rare. The project reports average precision (area under the precision-recall curve), ROC-AUC, precision, recall, F1, and recall among the top 1% highest-risk test transactions.
-
-The decision threshold is selected using validation data to maximize F1. The final test set is not used for threshold tuning.
-
-### 4. Fair comparison
-
-All models receive the same feature columns and the same training sample. TabPFN is called through its scikit-learn-compatible interface. It is not conventionally gradient-trained on this dataset: `fit()` prepares the supplied examples as context for inference.
-
-## Important limitations
-
-- PaySim is synthetic and contains simulator-specific patterns. Strong scores may reflect the simulator's rules rather than generalizable fraud intelligence.
-- The default script trains on a bounded, class-balanced sample to make local TabPFN experiments feasible. This changes training prevalence; probabilities may need calibration on a representative validation sample before real deployment.
-- This starter project does not implement streaming velocity features, online learning, human review queues, or production-grade monitoring.
-- The PSI report is a simple univariate drift diagnostic, not proof of model degradation.
-- Never report performance numbers in a resume until you have run the project and independently verified the saved results.
-
-## Next experiments
-
-1. Repeat the benchmark over multiple chronological cutoffs.
-2. Compare class-balanced vs. prevalence-preserving training samples.
-3. Calibrate probabilities on a natural-prevalence validation window.
-4. Measure recall at fixed alert budgets (e.g. 100, 250, 500 alerts/day).
-5. Add entity-level historical velocity features using strictly prior transactions.
-6. Add SHAP for tree models and a separate explanation strategy for TabPFN.
-7. Containerize the API and add CI tests.
-
-## Repository layout
+## Layout
 
 ```text
-tabpfn-risklab/
-├── data/raw/                 # local dataset; not committed
-├── artifacts/                # trained model and metadata
-├── metrics/                  # evaluation outputs
-├── src/
-│   ├── __init__.py
-│   ├── data.py
-│   ├── features.py
-│   ├── evaluation.py
-│   ├── train.py
-│   └── api.py
-├── tests/
-│   └── test_features.py
-├── .gitignore
-├── requirements.txt
-└── README.md
+tabpfn/    architecture notebooks and nanoTabPFN model.py
+src/       data, features, training, evaluation, API
+tests/     feature contract and split tests
+scripts/   README results updater
 ```
 
-## License
+## Next steps
 
-The project code is released under the MIT License. Dataset and pretrained model weights have separate terms; review their licenses independently.
+- Evaluate over several time windows and on larger test sets.
+- Calibrate probabilities at the natural fraud rate.
+- Train the nanoTabPFN architecture and compare it with the pretrained model.
+
+## Credits and licenses
+
+- `tabpfn/model.py` comes from [automl/nanoTabPFN](https://github.com/automl/nanoTabPFN) under Apache 2.0 ([license](tabpfn/LICENSE)). The notebooks follow its design.
+- PaySim: Lopez-Rojas, Elmir and Axelsson, *PaySim: A financial mobile money simulator for fraud detection*, EMSS 2016.
+- Other project code is MIT licensed. Dataset and model weights have their own terms.
